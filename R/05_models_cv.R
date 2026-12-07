@@ -1,18 +1,187 @@
-# ==============================================================================
-# 107.258 Computational Statistics (WS 2026/27, TU Wien)
-# Module: R/05_models_cv.R
-# Lead:   Lisa Stadler (Downstream Modeling, CV & Optimization)
-# ==============================================================================
-# Purpose:
-#   - Fit binary logistic regression models on top-K PC scores:
-#       1) Standard Logit: stats::glm(..., family = binomial)
-#       2) Regularized Logit: glmnet::cv.glmnet(..., family = "binomial")
-#       3) Baseline Logit on selected raw pixels (justifies PCA reduction)
-#     (Note: Robust Logit glmrob & sensitivity comparison are handled in R/04_outliers_robust.R)
-#   - Evaluate via 5-fold CV strictly on training data (ROC-AUC, PR-AUC,
-#     calibration plots, confusion matrix)
-#   - Inspect IRLS convergence / Hauck-Donner diagnostics
-#   - Single locked test-set evaluation ONLY in Sprint 5 (after Jan 7, 2027)
-# ==============================================================================
+# Fashion-MNIST: Sneaker (0) vs. Ankle boot (1)
+# Run from the repository root, after R/01_data_prep.R.
+# Input: output/models/train_prepared.rds. No hold-out data are read.
 
-message("[05_models_cv] Module placeholder ready for implementation on feature/models-cv.")
+classification_curve <- function(y, p) {
+  # Combine tied scores before computing threshold-based curves.
+  ord <- order(p, decreasing = TRUE)
+  ends <- cumsum(rle(p[ord])$lengths)
+  tp <- cumsum(y[ord] == 1L)[ends]
+  fp <- ends - tp
+  data.frame(fpr = c(0, fp / sum(y == 0L)),
+             recall = c(0, tp / sum(y == 1L)),
+             precision = c(1, tp / ends))
+}
+
+trapz <- function(x, y) sum(diff(x) * (head(y, -1) + tail(y, -1)) / 2)
+
+model_metrics <- function(y, p) {
+  curve <- classification_curve(y, p)
+  predicted <- p >= 0.5
+  c(roc_auc = trapz(curve$fpr, curve$recall),
+    pr_auc = trapz(curve$recall, curve$precision),
+    brier = mean((y - p)^2),
+    accuracy = mean(predicted == y))
+}
+
+calibration_bins <- function(y, p) {
+  bins <- cut(p, breaks = seq(0, 1, by = 0.1), include.lowest = TRUE)
+  do.call(rbind, lapply(split(seq_along(p), bins, drop = TRUE), function(i) {
+    data.frame(mean_predicted = mean(p[i]), observed = mean(y[i]), n = length(i))
+  }))
+}
+
+fit_logit <- function(x, y, newx) {
+  warnings <- character()
+  fit <- withCallingHandlers(
+    glm(y ~ ., data = data.frame(y = y, x), family = binomial()),
+    warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  p <- withCallingHandlers(
+    predict(fit, newdata = data.frame(newx), type = "response"),
+    warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  list(p = as.numeric(p), converged = fit$converged, iterations = fit$iter,
+       rank = fit$rank, columns_with_intercept = ncol(x) + 1L,
+       warnings = paste(unique(warnings), collapse = "; "))
+}
+
+run_models_cv <- function(train_path = "output/models/train_prepared.rds") {
+  if (!requireNamespace("glmnet", quietly = TRUE)) {
+    stop("Install glmnet first: install.packages('glmnet')")
+  }
+  d <- readRDS(train_path)
+  X <- d$X
+  y <- d$y
+  fold <- d$fold
+  stopifnot(is.matrix(X), is.numeric(X), all(is.finite(X)),
+            length(y) == nrow(X), length(fold) == nrow(X),
+            setequal(y, 0:1), setequal(fold, 1:5),
+            all(table(y, fold) > 0L))
+
+  models <- c("PCA GLM", "PCA Lasso", "Raw-pixel GLM")
+  oof <- matrix(NA_real_, nrow(X), length(models), dimnames = list(NULL, models))
+  diagnostics <- vector("list", 5L)
+
+  for (f in 1:5) {
+    message("[05_models_cv] Outer fold ", f, "/5")
+    tr <- fold != f
+    va <- !tr
+
+    # Refit centering and PCA inside each outer training split.
+    center <- colMeans(X[tr, , drop = FALSE])
+    xtr <- sweep(X[tr, , drop = FALSE], 2L, center, "-")
+    xva <- sweep(X[va, , drop = FALSE], 2L, center, "-")
+    s <- svd(xtr, nu = 0L)
+    stopifnot(sum(s$d^2) > 0)
+    k <- which(cumsum(s$d^2) / sum(s$d^2) >= 0.80)[1L]
+    loadings <- s$v[, seq_len(k), drop = FALSE]
+    pc_tr <- xtr %*% loadings
+    pc_va <- xva %*% loadings
+    colnames(pc_tr) <- colnames(pc_va) <- paste0("PC", seq_len(k))
+
+    # Raw-pixel baseline uses the same feature count, selected only on train.
+    pixel_var <- colSums(xtr^2)
+    raw <- head(order(pixel_var, decreasing = TRUE, method = "radix"), k)
+    raw_tr <- X[tr, raw, drop = FALSE]
+    raw_va <- X[va, raw, drop = FALSE]
+    colnames(raw_tr) <- colnames(raw_va) <- paste0("pixel", raw)
+
+    pca_glm <- fit_logit(pc_tr, y[tr], pc_va)
+    raw_glm <- fit_logit(raw_tr, y[tr], raw_va)
+
+    # Tune lambda by binomial deviance on the four remaining folds.
+    # PCA is frozen at the outer-training fit during lambda selection;
+    # neither that fit nor lambda selection sees the outer validation fold.
+    inner_fold <- match(fold[tr], sort(unique(fold[tr])))
+    lasso <- glmnet::cv.glmnet(pc_tr, y[tr], family = "binomial",
+                               alpha = 1, foldid = inner_fold,
+                               type.measure = "deviance")
+    oof[va, "PCA GLM"] <- pca_glm$p
+    oof[va, "PCA Lasso"] <- as.numeric(predict(lasso, newx = pc_va,
+                                               s = "lambda.min", type = "response"))
+    oof[va, "Raw-pixel GLM"] <- raw_glm$p
+
+    diagnostic_row <- function(model, fit) {
+      data.frame(fold = f, model = model, k = k, lambda_min = NA_real_,
+                 converged = fit$converged, irls_iterations = fit$iterations,
+                 rank = fit$rank, columns_with_intercept = fit$columns_with_intercept,
+                 warnings = fit$warnings)
+    }
+    diagnostics[[f]] <- rbind(
+      diagnostic_row("PCA GLM", pca_glm),
+      data.frame(fold = f, model = "PCA Lasso", k = k, lambda_min = lasso$lambda.min,
+                 converged = NA, irls_iterations = NA_integer_, rank = NA_integer_,
+                 columns_with_intercept = NA_integer_, warnings = ""),
+      diagnostic_row("Raw-pixel GLM", raw_glm)
+    )
+  }
+  stopifnot(all(is.finite(oof)), all(oof >= 0 & oof <= 1))
+
+  by_fold <- do.call(rbind, lapply(1:5, function(f) {
+    i <- fold == f
+    do.call(rbind, lapply(models, function(m) {
+      data.frame(fold = f, model = m, as.list(model_metrics(y[i], oof[i, m])))
+    }))
+  }))
+  summary <- do.call(rbind, lapply(models, function(m) {
+    metrics <- by_fold[by_fold$model == m, 3:6]
+    data.frame(model = m, as.list(colMeans(metrics)),
+               as.list(setNames(vapply(metrics, sd, numeric(1L)),
+                                paste0(names(metrics), "_sd"))))
+  }))
+  confusion <- lapply(setNames(models, models), function(m) {
+    table(actual = factor(y, levels = 0:1, labels = c("Sneaker", "Ankle boot")),
+          predicted = factor(as.integer(oof[, m] >= 0.5), levels = 0:1,
+                             labels = c("Sneaker", "Ankle boot")))
+  })
+
+  list(by_fold = by_fold, summary = summary, diagnostics = do.call(rbind, diagnostics),
+       confusion = confusion, predictions = data.frame(label = y, fold = fold,
+                                                       oof, check.names = FALSE), threshold = 0.5)
+}
+
+plot_models_cv <- function(results) {
+  models <- results$summary$model
+  y <- results$predictions$label
+  cols <- c("#0072B2", "#D55E00", "#009E73")
+  ltys <- seq_along(models)
+  curves <- lapply(models, function(m) classification_curve(y, results$predictions[[m]]))
+  bins <- lapply(models, function(m) calibration_bins(y, results$predictions[[m]]))
+  for (m in seq_along(models)) stopifnot(sum(bins[[m]]$n) == length(y))
+  old <- par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
+  on.exit(par(old), add = TRUE)
+  plot(NA, xlim = c(0, 1), ylim = c(0, 1), xlab = "False positive rate",
+       ylab = "True positive rate", main = "ROC")
+  abline(0, 1, col = "grey70")
+  for (i in seq_along(models)) {
+    lines(curves[[i]]$fpr, curves[[i]]$recall, col = cols[i], lty = ltys[i], lwd = 2)
+  }
+  legend("bottomright", models, col = cols, lty = ltys, lwd = 2, bty = "n", cex = 0.75)
+  plot(NA, xlim = c(0, 1), ylim = c(0, 1), xlab = "Recall", ylab = "Precision",
+       main = "Precision-Recall")
+  abline(h = mean(y), col = "grey70")
+  for (i in seq_along(models)) {
+    lines(curves[[i]]$recall, curves[[i]]$precision, col = cols[i], lty = ltys[i], lwd = 2)
+  }
+  plot(NA, xlim = c(0, 1), ylim = c(0, 1), xlab = "Mean predicted probability",
+       ylab = "Observed ankle-boot fraction", main = "Calibration")
+  abline(0, 1, col = "grey70")
+  for (i in seq_along(models)) {
+    lines(bins[[i]]$mean_predicted, bins[[i]]$observed, type = "b", pch = 14 + i,
+          col = cols[i], lty = ltys[i], lwd = 2)
+  }
+  invisible(results)
+}
+
+if (isTRUE(getOption("compstat.run_models_cv", TRUE))) {
+  cv_results <- run_models_cv()
+  saveRDS(cv_results, "output/models/models_cv.rds")
+  print(cv_results$summary, row.names = FALSE, digits = 4)
+}
