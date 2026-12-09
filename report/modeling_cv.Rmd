@@ -1,0 +1,62 @@
+---
+title: "Fashion-MNIST: Modeling and Cross-Validation"
+output: html_document
+---
+
+```{r modeling-setup, include=FALSE}
+# Generate this file from the repository root before knitting:
+# Rscript R/01_data_prep.R
+# Rscript R/05_models_cv.R
+knitr::opts_chunk$set(echo = FALSE)
+cv <- readRDS("../output/models/models_cv.rds")
+# Load the plot helper without re-running cross-validation during knitting.
+previous_options <- options(compstat.run_models_cv = FALSE)
+source("../R/05_models_cv.R", local = knitr::knit_global())
+options(previous_options)
+best_auc <- cv$summary[which.max(cv$summary$roc_auc), ]
+best_brier <- cv$summary[which.min(cv$summary$brier), ]
+```
+
+## Modeling
+
+We classified sneakers (0) versus ankle boots (1) with logistic regression on principal component scores, Lasso logistic regression on the same scores, and a logistic regression baseline on raw pixels. We used the same five stratified folds for all models. For each held-out fold, we estimated the mean image and PCA using only the other four folds and kept the smallest number of PCs explaining at least 80% of their pixel variance. The baseline used the same number of pixels with the highest variance in that training split. For Lasso, the four training folds were reused to choose the penalty minimizing binomial deviance; the outer-training PCA was held fixed during this inner tuning. The separate test set was not used.
+
+## Cross-validation results
+
+```{r score-table}
+knitr::kable(cv$summary[, c("model", "roc_auc", "roc_auc_sd",
+                            "pr_auc", "brier", "accuracy")],
+             digits = 4,
+             col.names = c("Model", "ROC-AUC", "ROC-AUC SD", "PR-AUC",
+                           "Brier score", "Accuracy"),
+             caption = "Mean across five held-out folds; PR-AUC uses trapezoidal integration.")
+```
+
+**`r best_auc$model`** had the highest mean ROC-AUC (`r sprintf("%.4f", best_auc$roc_auc)`). **`r best_brier$model`** had the lowest mean Brier score (`r sprintf("%.4f", best_brier$brier)`, lower is better). Both PCA models outperformed the size-matched raw-pixel baseline in this run. Lasso did not improve on standard PCA logistic regression; their ROC-AUCs differ by less than 0.0001. These are descriptive CV comparisons, not evidence that such a small difference will hold on new data.
+
+```{r cv-curves, fig.width=11, fig.height=3.8, fig.cap="Pooled out-of-fold ROC, precision–recall and calibration curves. Ankle boot is the positive class."}
+plot_models_cv(cv)
+```
+
+The calibration curve compares predicted and observed ankle-boot probabilities within ten equal-width bins. The diagonal is ideal calibration. The precision–recall reference line is the ankle-boot prevalence. Plots pool the held-out predictions; the table averages fold-level metrics.
+
+```{r confusion, results='asis'}
+for (m in names(cv$confusion)) {
+  cat("\n\n")
+  print(knitr::kable(as.matrix(cv$confusion[[m]]),
+                      caption = paste(m, "at threshold 0.50 (actual rows, predicted columns).")))
+}
+```
+
+## Fit diagnostics
+
+```{r fit-diagnostics}
+d <- cv$diagnostics
+d$warnings[nchar(d$warnings) == 0L] <- "None recorded"
+knitr::kable(d[, c("fold", "model", "k", "lambda_min", "converged",
+                     "irls_iterations", "rank", "columns_with_intercept", "warnings")],
+             digits = 4,
+             caption = "Unpenalized GLM convergence and design rank by fold; Lasso uses a different fitting algorithm.")
+```
+
+All unpenalized fits reached the stopping rule in this run. Some PCA GLM fits still warned that fitted probabilities were numerically 0 or 1. This is worth checking before interpreting individual coefficients. IRLS convergence only indicates that the numerical stopping rule was reached. It does not by itself rule out separation or establish that Wald inference is reliable; a Hauck–Donner analysis is separate.
