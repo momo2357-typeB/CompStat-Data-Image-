@@ -26,17 +26,11 @@ knitr::opts_chunk$set(
 set.seed(107258)
 ```
 
-# Abstract
-
-*Summary of research questions, PCA/SVD dimensionality reduction, outlier diagnostics, classification performance, and numerical insights (target report length: 8--12 pages).*
-
-# Introduction
-
-*Motivation, problem statement (Sneaker Class 7 vs. Ankle boot Class 9), and hypotheses.*
-
 # Data and Reproducibility
 
-*Dataset description, license, data dictionary, normalization to $[0, 1]$, and strict train/test separation (`fashion-mnist_test.csv` locked until final evaluation).*
+We use [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist), a collection of Zalando product images released under the MIT License. From the original training split, we retain 6,000 sneakers (class 7) and 6,000 ankle boots (class 9). Each 28 × 28 grayscale image is represented by 784 pixel intensities, divided by 255 to scale them to [0, 1]. For classification, sneakers are coded as 0 and ankle boots as 1.
+
+The data preparation script (`R/01_data_prep.R`) creates five stratified folds using a fixed random seed (123). Each fold contains 1,200 images from each class. The separate test set was not used for data exploration, model fitting or model selection and remains locked until after the Project Clinic and approval.
 
 # Methods
 
@@ -81,7 +75,9 @@ knitr::include_graphics("../output/figures/fig_03_eigenimages.png")
 
 ## Downstream Classification and Cross-Validation
 
-*Comparison of `glm`, `glmnet`, `glmrob`, and raw-pixel baseline under 5-fold cross-validation (ROC-AUC, PR-AUC, calibration).*
+We compare three logistic models: an unpenalized model on PCA scores, an L1-penalized model on the same scores, and an unpenalized baseline on selected raw pixels. All three are evaluated on the same five outer folds. In each split, the mean image and PCA loadings are estimated from the four training folds only. We retain the smallest number of components explaining at least 80% of the training variance (23 in each split). The raw-pixel baseline uses the same number of features, selected by variance within the training split.
+
+For the penalized model, the penalty is selected by inner cross-validation within the outer training split, using its fixed PCA basis. The outer validation fold is not used to fit this basis or choose the penalty. We compare out-of-fold predictions using ROC-AUC, precision–recall AUC, the Brier score and accuracy at a threshold of 0.5. Calibration plots and confusion matrices show how reliable the probabilities are and which errors the models make.
 
 # Results and Diagnostics
 
@@ -108,7 +104,7 @@ Using Base R's `svd(X_centered)` avoids forming $X_c^\top X_c$ entirely and comp
 
 # Ethics and Limitations
 
-*Commercial catalog bias, $28 \times 28$ grayscale resolution loss, and lack of translation/rotation invariance.*
+Fashion-MNIST contains product images from a single retailer. Our balanced two-class subset does not reflect how often different shoe types occur outside the dataset. At 28 × 28 pixels in grayscale, the images omit colour and fine details, and the pixel-based models have no built-in invariance to shifts or rotations. The results therefore describe this benchmark and these two classes. Whether the models generalize to photos taken under different conditions would need separate validation.
 
 # Reproducibility and Session Information
 
