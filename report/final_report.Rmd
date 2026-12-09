@@ -42,7 +42,11 @@ set.seed(107258)
 
 ## Exploratory Data Analysis (EDA)
 
-*Mean/variance images, multivariate PC1 vs. PC2 score plots with confidence ellipses, and cumulative variance uncertainty.*
+```{r fig-eda-mean-var, echo=FALSE, fig.cap="Mean pixel intensities (top) and pixel variances (bottom) for sneakers and ankle boots in the training set. Both classes use the same color scale within each row."}
+knitr::include_graphics("../output/figures/eda_mean_var_maps.png")
+```
+
+The mean images show the typical shape of each shoe class, while the variance maps show where pixel intensities vary most within each class. These plots describe the training images; they do not measure classification performance.
 
 ## Dimensionality Reduction via Thin-SVD
 
