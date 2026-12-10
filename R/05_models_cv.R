@@ -180,8 +180,100 @@ plot_models_cv <- function(results) {
   invisible(results)
 }
 
+# ==============================================================================
+# Hauck-Donner-Diagnostik (Optimization & Convergence Check)
+# ==============================================================================
+# Idee: Bei extrem guter Trennung zwischen Sneaker und Ankle boot werden die
+# Regressionskoeffizienten (beta) sehr groß, während die Standardfehler noch
+# schneller wachsen. Dadurch wirkt der übliche Wald-p-Wert (aus summary(glm))
+# fälschlicherweise insignifikant (p > 0.05).
+# Lösung: Wir vergleichen den Wald-p-Wert mit dem Likelihood-Ratio-Test (drop1),
+# der gegen diesen Effekt immun ist.
+
+check_hauck_donner <- function(train_path = "output/models/train_prepared.rds",
+                               var_threshold = 0.80) {
+  # 1. Aufbereitete Trainingsdaten laden
+  d <- readRDS(train_path)
+  X <- d$X
+  y <- d$y
+  
+  # 2. PCA auf den Trainingsdaten berechnen (gleiche Logik wie in der CV)
+  center <- colMeans(X)
+  xc <- sweep(X, 2L, center, "-")
+  s <- svd(xc, nu = 0L)
+  k <- which(cumsum(s$d^2) / sum(s$d^2) >= var_threshold)[1L]
+  
+  pc_scores <- xc %*% s$v[, seq_len(k), drop = FALSE]
+  colnames(pc_scores) <- paste0("PC", seq_len(k))
+  
+  # 3. Logistisches Modell (PCA GLM) einmal auf allen Trainingsdaten fitten
+  df_fit <- data.frame(y = y, pc_scores)
+  fit <- glm(y ~ ., data = df_fit, family = binomial())
+  
+  # 4. Zwei Signifikanz-Tests vergleichen:
+  #    a) Wald-Test (anfällig für Hauck-Donner)
+  wald <- summary(fit)$coefficients[-1L, , drop = FALSE] # ohne Intercept
+  
+  #    b) Likelihood-Ratio-Test (stabil / immun gegen Hauck-Donner)
+  lrt <- drop1(fit, test = "Chisq")[-1L, , drop = FALSE] # ohne Intercept
+  
+  # 5. Übersichtliche Vergleichstabelle bauen
+  ergebnis_tabelle <- data.frame(
+    Komponente  = rownames(wald),
+    Koeffizient = round(wald[, "Estimate"], 3),
+    Std_Fehler  = round(wald[, "Std. Error"], 3),
+    Wald_p      = signif(wald[, "Pr(>|z|)"], 3),
+    LRT_p       = signif(lrt[, "Pr(>Chi)"], 3),
+    row.names   = NULL
+  )
+  
+  # 6. Warn-Spalte: Wann liegt ein Hauck-Donner-Verdacht vor?
+  # Wenn |Koeffizient| > 5 oder Std_Fehler > 2 ist UND gleichzeitig
+  # der Wald-Test unauffällig wirkt (Wald_p > 0.05), obwohl LRT signifikant ist (LRT_p < 0.01).
+  ergebnis_tabelle$Hauck_Donner_Verdacht <-
+    (abs(ergebnis_tabelle$Koeffizient) > 5 | ergebnis_tabelle$Std_Fehler > 2) &
+    (ergebnis_tabelle$Wald_p > 0.05 & ergebnis_tabelle$LRT_p < 0.01)
+  
+  # Alle wichtigen Kennzahlen gebündelt zurückgeben
+  list(
+    konvergiert       = fit$converged,
+    irls_iterationen  = fit$iter,
+    max_koeffizient   = max(abs(ergebnis_tabelle$Koeffizient)),
+    max_std_fehler    = max(ergebnis_tabelle$Std_Fehler),
+    anzahl_verdacht   = sum(ergebnis_tabelle$Hauck_Donner_Verdacht),
+    tabelle           = ergebnis_tabelle
+  )
+}
+
+# ==============================================================================
+# Hauptausführung (startet automatisch beim Klick auf "Source")
+# ==============================================================================
 if (isTRUE(getOption("compstat.run_models_cv", TRUE))) {
+  # 1. 5-Fold Cross-Validation laufen lassen
   cv_results <- run_models_cv()
+  
+  # 2. Hauck-Donner-Check ausführen und im Ergebnis-Objekt mitspeichern
+  message("[05_models_cv] Starte Hauck-Donner-Check für PCA GLM...")
+  hd_results <- check_hauck_donner()
+  cv_results$hauck_donner <- hd_results
+  
+  # 3. Gesamtes Ergebnis abspeichern
   saveRDS(cv_results, "output/models/models_cv.rds")
+  
+  # 4. Vergleichs-Plots (ROC, PR, Calibration) automatisch als PNG speichern
+  dir.create("output/figures", recursive = TRUE, showWarnings = FALSE)
+  png("output/figures/fig_05_models_cv.png", width = 1400, height = 500, res = 130)
+  plot_models_cv(cv_results)
+  dev.off()
+  
+  # 5. Ergebnisse übersichtlich in der Konsole ausgeben
   print(cv_results$summary, row.names = FALSE, digits = 4)
+  message(sprintf(
+    "[05_models_cv] Hauck-Donner-Check -> Konvergiert: %s (%d IRLS-Schritte) | Max |beta| = %.2f | Max SE = %.2f | Verdachtsfälle: %d",
+    hd_results$konvergiert,
+    hd_results$irls_iterationen,
+    hd_results$max_koeffizient,
+    hd_results$max_std_fehler,
+    hd_results$anzahl_verdacht
+  ))
 }
