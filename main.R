@@ -13,11 +13,11 @@ dir.create(file.path("output", "figures"), recursive = TRUE, showWarnings = FALS
 dir.create(file.path("output", "models"),  recursive = TRUE, showWarnings = FALSE)
 dir.create("report",                       recursive = TRUE, showWarnings = FALSE)
 
-# Helper to source pipeline modules cleanly once implemented
+# Helper to source pipeline modules in isolated environments (prevents global variable collisions)
 run_module <- function(script_path) {
   if (file.exists(script_path)) {
     message("Running module: ", script_path)
-    source(script_path, local = FALSE)
+    source(script_path, local = new.env(parent = globalenv()))
   } else {
     message("Skipping (not yet implemented): ", script_path)
   }
