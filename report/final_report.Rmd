@@ -17,6 +17,8 @@ output:
     toc: true
     toc_depth: 2
     number_sections: true
+header-includes:
+  - \usepackage{float}
 ---
 
 ```{r setup, include=FALSE}
@@ -25,7 +27,8 @@ knitr::opts_chunk$set(
   warning = FALSE,
   message = FALSE,
   fig.align = "center",
-  out.width = "88%"
+  fig.pos = "H",
+  out.width = "82%"
 )
 set.seed(107258)
 
@@ -39,7 +42,7 @@ cv   <- readRDS("../output/models/models_cv.rds")
 
 We use [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist) (Zalando Research, MIT License). From the 60,000 training images (`data/fashion-mnist_train1.csv` and `train2.csv`), `R/01_data_prep.R` filters 6,000 sneakers (class 7, coded `0`) and 6,000 ankle boots (class 9, coded `1`), scales the 784 pixel intensities from `[0, 255]` to `[0, 1]`, verifies there are no missing values, and creates five stratified folds (`set.seed(123)`, 1,200 images per class per fold). The separate test set (`data/fashion-mnist_test.csv`) has not been opened and stays locked until after the Project Clinic on 07.01.2027.
 
-```{r fig-eda-samples, fig.cap="Four random sneakers (top) and four ankle boots (bottom) from the training set rendered upright at 28x28 (R/02_eda_plots.R)."}
+```{r fig-eda-samples, fig.cap="Four random sneakers (top) and four ankle boots (bottom) from the training set rendered upright at 28x28."}
 knitr::include_graphics("../output/figures/eda_sample_images.png")
 ```
 
@@ -57,7 +60,7 @@ knitr::include_graphics("../output/figures/eda_intensity_dist.png")
 
 Ankle boots are darker on average (mean intensity 0.302 vs. 0.168; medians 0.297 vs. 0.162) and cover more of the $28 \times 28$ grid (mean active fraction 0.486 vs. 0.338), though both classes overlap through the middle of the range.
 
-```{r fig-eda-uncertainty, fig.cap="Sorted pixel sample variances with 95% confidence bands (n = 6,000 images per class)."}
+```{r fig-eda-uncertainty, fig.cap="Sorted pixel sample variances with 95 percent confidence bands (n = 6,000 images per class)."}
 knitr::include_graphics("../output/figures/eda_variance_uncertainty.png")
 ```
 
@@ -71,7 +74,7 @@ We compute PCA via Base R's Thin Singular Value Decomposition (`svd(X_centered)`
 
 *Pending: `microbenchmark` runtime comparison of `svd(X_c)` vs. `eigen(crossprod(X_c))`.*
 
-```{r fig-scree, fig.cap="Scree plot of the first 30 principal components (left) and cumulative variance up to 150 components (right), marking the 80% threshold at K = 23."}
+```{r fig-scree, fig.cap="Scree plot of the first 30 principal components (left) and cumulative variance up to 150 components (right), marking the 80 percent threshold at K = 23."}
 knitr::include_graphics("../output/figures/fig_03_scree_cumulative.png")
 ```
 
@@ -94,9 +97,12 @@ In `R/05_models_cv.R`, we evaluate three binary logistic models on the five stra
 Lasso logistic regression is our one method beyond the course lectures. It extends standard logistic regression by adding an L1 penalty $\lambda \sum_{j=1}^K |\beta_j|$ to the negative binomial log-likelihood, shrinking weak or unstable coefficients toward zero. We tune $\lambda$ by inner cross-validation (minimizing binomial deviance across the four outer training folds with that split's PCA basis fixed); the outer validation fold is never touched during PCA or $\lambda$ selection.
 
 ```{r tbl-cv-summary}
+cv_tbl <- cv$summary[, c("model", "roc_auc", "roc_auc_sd", "pr_auc", "brier", "accuracy")]
+cv_tbl$accuracy <- sprintf("%.2f%%", cv_tbl$accuracy * 100)
 knitr::kable(
-  cv$summary[, c("model", "roc_auc", "roc_auc_sd", "pr_auc", "brier", "accuracy")],
+  cv_tbl,
   digits = 4,
+  align = c("l", "r", "r", "r", "r", "r"),
   col.names = c("Model", "ROC-AUC", "ROC-AUC SD", "PR-AUC", "Brier score", "Accuracy"),
   caption = "Five-fold cross-validation metrics on the training set (mean across folds)."
 )
@@ -153,6 +159,6 @@ Fashion-MNIST consists of centered catalog photos from one retailer, and our 50/
 
 # Session information
 
-```{r session-info}
-sessionInfo()
+```{r session-info, comment=""}
+cat(unlist(lapply(capture.output(sessionInfo()), strwrap, width = 80)), sep = "\n")
 ```
