@@ -1,6 +1,6 @@
 ---
-title: "Computational Statistics - Topic 12: Image Data (Fashion-MNIST)"
-subtitle: "107.258 Computational Statistics (WS 2026/27, TU Wien)"
+title: "Fashion-MNIST Image Classification: Sneakers vs. Ankle Boots"
+subtitle: "107.258 Computational Statistics (WS 2026/27, TU Wien) - Group 12"
 author:
   - "Justus Becker"
   - "Samuel Oberascher"
@@ -13,100 +13,145 @@ output:
     toc: true
     toc_depth: 2
     number_sections: true
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
 ---
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(
-  echo = TRUE,
+  echo = FALSE,
   warning = FALSE,
   message = FALSE,
   fig.align = "center",
-  out.width = "85%"
+  out.width = "88%"
 )
 set.seed(107258)
+
+# Load saved outputs produced by main.R (reproducible without refitting during knitting)
+prep <- readRDS("../output/models/train_prepared.rds")
+pca  <- readRDS("../output/models/pca_svd.rds")
+cv   <- readRDS("../output/models/models_cv.rds")
 ```
 
-# Data and Reproducibility
+# Data and exploratory analysis
 
-We use [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist), a collection of Zalando product images released under the MIT License. From the original training split, we retain 6,000 sneakers (class 7) and 6,000 ankle boots (class 9). Each 28 × 28 grayscale image is represented by 784 pixel intensities, divided by 255 to scale them to [0, 1]. For classification, sneakers are coded as 0 and ankle boots as 1.
+We use [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist) (Zalando Research, MIT License). From the 60,000 training images (`data/fashion-mnist_train1.csv` and `train2.csv`), `R/01_data_prep.R` filters 6,000 sneakers (class 7, coded `0`) and 6,000 ankle boots (class 9, coded `1`), scales the 784 pixel intensities from `[0, 255]` to `[0, 1]`, verifies there are no missing values, and creates five stratified folds (`set.seed(123)`, 1,200 images per class per fold). The separate test set (`data/fashion-mnist_test.csv`) has not been opened and stays locked until after the Project Clinic on 07.01.2027.
 
-The data preparation script (`R/01_data_prep.R`) creates five stratified folds using a fixed random seed (123). Each fold contains 1,200 images from each class. The separate test set was not used for data exploration, model fitting or model selection and remains locked until after the Project Clinic and approval.
+```{r fig-eda-samples, fig.cap="Four random sneakers (top) and four ankle boots (bottom) from the training set rendered upright at 28x28 (R/02_eda_plots.R)."}
+knitr::include_graphics("../output/figures/eda_sample_images.png")
+```
 
-# Methods
+The sample images confirm upright Base R `image()` orientation and show why misclassifications happen: high-top sneakers such as #4378 and #1023 look close to ankle boots.
 
-## Exploratory Data Analysis (EDA)
-
-```{r fig-eda-mean-var, echo=FALSE, fig.cap="Mean pixel intensities (top) and pixel variances (bottom) for sneakers and ankle boots in the training set. Both classes use the same color scale within each row."}
+```{r fig-eda-mean-var, fig.cap="Class-wise mean intensities (top) and pixel variances (bottom) on shared scales per row."}
 knitr::include_graphics("../output/figures/eda_mean_var_maps.png")
 ```
 
-The mean images show the typical shape of each shoe class, while the variance maps show where pixel intensities vary most within each class. These plots describe the training images; they do not measure classification performance.
+Mean images show the taller ankle shaft of boots versus the lower sneaker profile. Pixel variance concentrates around the shaft, heel and sole edges, while the outer border stays near zero.
 
-## Dimensionality Reduction via Thin-SVD
+```{r fig-eda-intensity, fig.cap="Distributions of mean image intensity (top) and fraction of active non-zero pixels (bottom) by class."}
+knitr::include_graphics("../output/figures/eda_intensity_dist.png")
+```
 
-Each $28 \times 28$ grayscale footwear image is flattened into a $p = 784$ pixel feature vector normalized to $[0, 1]$, yielding a balanced training matrix $X \in \mathbb{R}^{12\,000 \times 784}$ (6,000 Sneakers, Class 7; 6,000 Ankle boots, Class 9). Prior to decomposition, $X$ is centered column-wise strictly on the training observations by subtracting the empirical mean image $\bar{x}_{\text{train}} \in \mathbb{R}^{784}$:
-$$X_c = X - \mathbf{1}\bar{x}_{\text{train}}^\top.$$
-Unit-variance scaling (`scale = TRUE`) is deliberately avoided for two reasons: first, all 784 pixel features already share the identical $[0, 1]$ intensity scale; second, outer border pixels are almost always background (`0`), with $1$ pixel exhibiting exact zero variance ($\text{sd} = 0$) and $95$ pixels exhibiting near-zero variance ($\text{sd} < 0.01$), which would cause division-by-zero errors or artificially amplify border noise. After centering, the maximum absolute residual column mean is $7.02 \times 10^{-14}$ (machine-precision zero).
+Ankle boots are darker on average (mean intensity 0.302 vs. 0.168; medians 0.297 vs. 0.162) and cover more of the $28 \times 28$ grid (mean active fraction 0.486 vs. 0.338), though both classes overlap through the middle of the range.
 
-Principal Component Analysis (PCA) is computed via the **Thin Singular Value Decomposition (Thin-SVD)** directly on $X_c$ (`R/03_pca_svd.R`):
-$$X_c = U \Sigma V^\top,$$
-where $U \in \mathbb{R}^{12\,000 \times 784}$ has orthonormal columns, $\Sigma = \mathrm{diag}(d_1, \dots, d_{784})$ contains the non-negative singular values in descending order, and $V \in \mathbb{R}^{784 \times 784}$ contains the principal loading vectors (right singular vectors). The proportion of total variance explained by component $j$ is $d_j^2 / \sum_{i=1}^{784} d_i^2$, and the compressed principal component scores are obtained without redundant matrix multiplication as $Z = U \Sigma = X_c V$. To prevent data leakage, $\bar{x}_{\text{train}}$ and the leading columns of $V$ are saved in `output/models/pca_svd.rds` so that held-out observations are projected strictly via $Z_{\text{new}} = (X_{\text{new}} - \mathbf{1}\bar{x}_{\text{train}}^\top) V_K$.
+```{r fig-eda-uncertainty, fig.cap="Sorted pixel sample variances with 95% confidence bands (n = 6,000 images per class)."}
+knitr::include_graphics("../output/figures/eda_variance_uncertainty.png")
+```
 
-```{r fig-scree, echo=FALSE, fig.cap="Scree plot of the first 30 principal components (left) and cumulative variance explained up to 150 components (right), highlighting the 80\\% threshold at $K = 23$ (80.15\\% variance explained)."}
+Ankle boots have higher pixel variance across active pixels, and both curves drop to zero at the image border. Across all 12,000 training images, 1 border pixel has exact zero variance (`sd == 0`) and 95 pixels have standard deviation below 0.01.
+
+# Dimensionality reduction and numerical linear algebra
+
+In `R/03_pca_svd.R`, we center the $12\,000 \times 784$ training matrix by subtracting the column means $\bar{x}_{\text{train}}$ (residual column mean at most $7.02 \times 10^{-14}$). We keep `scale = FALSE` because all pixels share the same `[0, 1]` scale, and dividing by standard deviations fails on the zero-variance pixel while magnifying border noise.
+
+We compute PCA via Base R's Thin Singular Value Decomposition (`svd(X_centered)`): $X_c = U \Sigma V^\top$, with scores $Z = U \Sigma$. Direct Thin-SVD avoids forming the $784 \times 784$ Gram matrix $X_c^\top X_c$. On our training data, only `r pca$conditioning$effective_rank` of 784 singular values exceed $10^{-10}$ (29 dimensions are numerically rank-deficient), and $\kappa_2(X_c) = 6.45 \times 10^6$. Forming $X_c^\top X_c$ squares the condition number to $\kappa_2(X_c^\top X_c) = 4.16 \times 10^{13}$. In IEEE 754 double precision ($\approx 15.7$ decimal digits), direct SVD loses roughly 6.8 digits (keeping ~9 accurate digits), whereas $X_c^\top X_c$ loses roughly 13.6 digits to cancellation and degrades trailing eigenvalues. Thin-SVD also avoids allocating a $12\,000 \times 12\,000$ left factor (>1.1 GB) and ran in 10.6 seconds. Saving $\bar{x}_{\text{train}}$ and leading columns of $V$ in `output/models/pca_svd.rds` lets us project future test data via $(X_{\text{new}} - \mathbf{1}\bar{x}_{\text{train}}^\top)V_K$ without leakage.
+
+*Pending: `microbenchmark` runtime comparison of `svd(X_c)` vs. `eigen(crossprod(X_c))`.*
+
+```{r fig-scree, fig.cap="Scree plot of the first 30 principal components (left) and cumulative variance up to 150 components (right), marking the 80% threshold at K = 23."}
 knitr::include_graphics("../output/figures/fig_03_scree_cumulative.png")
 ```
 
-As shown in the scree and cumulative variance plot above, the scree plot exhibits a sharp elbow: the first six components alone account for $65.7\%$ of total variance ($\text{PC1} = 39.9\%$, $\text{PC2} = 11.3\%$, $\text{PC3} = 6.7\%$, $\text{PC4} = 3.4\%$, $\text{PC5} = 2.5\%$, $\text{PC6} = 1.9\%$). Retaining **$K = 23$** components captures **$80.15\%$** of total pixel variance while reducing dimensionality by **$97.1\%$** (from $784$ down to $23$ orthogonal predictors). Reaching $90\%$ or $95\%$ variance would require $K = 73$ or $K = 151$ components, respectively, adding mostly high-frequency pixel noise. Moreover, $K = 23$ comfortably satisfies the sample-size requirement $n = 12\,000 \gg 2K = 46$ for downstream robust covariance estimation (`CovMcd`).
+The first six components account for 65.7% of total variance (`PC1` = 39.9%, `PC2` = 11.3%, `PC3` = 6.7%, `PC4` = 3.4%, `PC5` = 2.5%, `PC6` = 1.9%). Keeping $K = 23$ reaches 80.15% variance while cutting dimensionality by 97.1% (784 to 23); reaching 90% or 95% would take $K = 73$ or $K = 151$. With $K = 23$, $n = 12\,000$ also stays well above $2K = 46$ for robust covariance estimation.
 
-Reshaping the leading columns of $V$ back into upright $28 \times 28$ matrices yields interpretable **eigenimages** (shown below), visualized on a symmetric diverging scale (blue = negative loading, white = zero, red = positive loading):
-
-```{r fig-eigenimages, echo=FALSE, fig.cap="Leading six eigenimages (columns of $V$ reshaped to upright $28 \\times 28$ grids). Blue denotes negative pixel loadings, white zero, and red positive loadings."}
+```{r fig-eigenimages, fig.cap="First six columns of V reshaped to upright 28x28 eigenimages (blue = negative loading, white = zero, red = positive loading)."}
 knitr::include_graphics("../output/figures/fig_03_eigenimages.png")
 ```
 
-- **PC1 ($39.9\%$ var.) — Primary class separator (ankle cuff & sole vs. flat vamp):** Strong positive loadings (red) concentrate along the high ankle shaft and thick sole/heel, whereas negative loadings (blue) highlight the low sneaker forefoot. Consistent with this morphology, class-wise mean PC1 scores separate sharply: Sneakers average $-3.60$ versus $+3.60$ for Ankle boots ($\Delta = +7.21$).
-- **PC2 ($11.3\%$ var.) — Vertical framing and silhouette height:** Contrasts the upper shaft rim and bottom sole edge (red) against the central shoe body (blue), capturing within-class variation in overall height and vertical centering.
-- **PC3 ($6.7\%$ var.) — Upper-body intensity vs. sole contrast:** Captures overall darkness/fill of the shoe body (blue) relative to a distinct lower sole stripe (red).
-- **PC4–PC6 ($3.4\%$, $2.5\%$, $1.9\%$ var.) — Fine structural details:** Encode toe-box and sole curvature (PC4), the instep-to-ankle transition angle (PC5), and heel-counter / inner-ankle depth (PC6).
+PC1 (39.9%) separates the two classes: positive loadings (red) sit on the high ankle cuff and thick sole/heel, while negative loadings (blue) sit on the low sneaker forefoot (mean PC1 score $-3.60$ for sneakers vs. $+3.60$ for ankle boots). PC2 (11.3%) contrasts the upper collar rim and sole edge against the center of the shoe, tracking silhouette height within classes. PC3 (6.7%) contrasts upper-body darkness against a lower sole stripe. PC4 to PC6 pick up toe and sole curvature (PC4), the instep-to-ankle angle (PC5) and the heel counter (PC6).
 
-## Outlier Detection and Sensitivity Analysis
+# Outlier detection and robust sensitivity analysis
 
-*Multivariate score-space screening via `CovMcd` ($\chi^2_{K, 0.975}$), ROBPCA (`PcaHubert`), GLM influence diagnostics (deviance residuals, hat values, Cook's distance), and coefficient/prediction comparison (`glm` vs. filtered vs. `glmrob`).*
+*Pending (`R/04_outliers_robust.R`): multivariate score-space outliers via `CovMcd` ($\chi^2_{23, 0.975}$), ROBPCA (`PcaHubert`) with plots of flagged shoes, GLM influence diagnostics (deviance residuals, hat values, Cook's distance), and a sensitivity comparison against `glmrob`.*
 
-## Downstream Classification and Cross-Validation
+# Classification, cross-validation and convergence diagnostics
 
-We compare three logistic models: an unpenalized model on PCA scores, an L1-penalized model on the same scores, and an unpenalized baseline on selected raw pixels. All three are evaluated on the same five outer folds. In each split, the mean image and PCA loadings are estimated from the four training folds only. We retain the smallest number of components explaining at least 80% of the training variance (23 in each split). The raw-pixel baseline uses the same number of features, selected by variance within the training split.
+In `R/05_models_cv.R`, we evaluate three binary logistic models on the five stratified folds: unpenalized logistic regression (`glm`) on PCA scores, L1-penalized Lasso logistic regression (`glmnet`) on those scores, and an unpenalized `glm` baseline on raw pixels. Inside each outer split, we refit centering and Thin-SVD on the four training folds only and keep the smallest $K$ reaching 80% variance ($K = 23$ in every fold). The raw-pixel baseline takes the 23 highest-variance pixels from that training split.
 
-For the penalized model, the penalty is selected by inner cross-validation within the outer training split, using its fixed PCA basis. The outer validation fold is not used to fit this basis or choose the penalty. We compare out-of-fold predictions using ROC-AUC, precision–recall AUC, the Brier score and accuracy at a threshold of 0.5. Calibration plots and confusion matrices show how reliable the probabilities are and which errors the models make.
+Lasso logistic regression is our one method beyond the course lectures. It extends standard logistic regression by adding an L1 penalty $\lambda \sum_{j=1}^K |\beta_j|$ to the negative binomial log-likelihood, shrinking weak or unstable coefficients toward zero. We tune $\lambda$ by inner cross-validation (minimizing binomial deviance across the four outer training folds with that split's PCA basis fixed); the outer validation fold is never touched during PCA or $\lambda$ selection.
 
-# Results and Diagnostics
+```{r tbl-cv-summary}
+knitr::kable(
+  cv$summary[, c("model", "roc_auc", "roc_auc_sd", "pr_auc", "brier", "accuracy")],
+  digits = 4,
+  col.names = c("Model", "ROC-AUC", "ROC-AUC SD", "PR-AUC", "Brier score", "Accuracy"),
+  caption = "Five-fold cross-validation metrics on the training set (mean across folds)."
+)
+```
 
-*Tables (`knitr::kable` / `texreg`), figures, and final locked test-set evaluation.*
+Both PCA models clearly outperform the 23-pixel baseline across every metric (accuracy `r sprintf("%.2f%%", cv$summary$accuracy[1] * 100)` and `r sprintf("%.2f%%", cv$summary$accuracy[2] * 100)` vs. `r sprintf("%.2f%%", cv$summary$accuracy[3] * 100)`, Brier score 0.0393 and 0.0394 vs. 0.0613), confirming that 23 orthogonal components carry much more class information than 23 single pixels. PCA Lasso chose tiny penalties ($\lambda_{\min} \in [8.9 \times 10^{-5}, 1.4 \times 10^{-4}]$) and differs from PCA GLM by less than 0.0001 in ROC-AUC, so L1 shrinkage adds no practical benefit on orthogonal PC scores here.
 
-# Numerical Linear Algebra and Optimization Commentary
+```{r fig-models-cv, fig.cap="Pooled out-of-fold ROC, precision-recall and calibration curves from five-fold cross-validation (ankle boot = positive class)."}
+knitr::include_graphics("../output/figures/fig_05_models_cv.png")
+```
 
-## Numerical Linear Algebra
+Calibration curves for both PCA models stay close to the diagonal across all ten bins, whereas the raw-pixel baseline drifts off the diagonal in the middle bins (0.2 to 0.6). At threshold 0.50, errors are balanced across classes (303 false positives and 325 false negatives for PCA GLM vs. 493 and 496 for the raw-pixel baseline).
 
-A naive implementation of PCA explicitly forms the $784 \times 784$ sample covariance (or Gram) matrix $S = \frac{1}{n - 1} X_c^\top X_c$ and computes its eigendecomposition via `eigen(crossprod(X_c))`. In high-dimensional image data, however, forming $X_c^\top X_c$ explicitly is numerically hazardous for three interrelated reasons:
+```{r tbl-confusion, results='asis'}
+for (m in names(cv$confusion)) {
+  cat("\n\n")
+  print(knitr::kable(
+    as.matrix(cv$confusion[[m]]),
+    caption = paste(m, "pooled out-of-fold confusion matrix at threshold 0.50 (rows = actual, columns = predicted).")
+  ))
+}
+```
 
-1. **Squaring of the condition number:** For any matrix $X_c$ with positive singular values $d_1 \ge \dots \ge d_r > 0$, the 2-norm condition number is $\kappa_2(X_c) = d_1 / d_r$. Forming the Gram matrix squares every singular value ($\lambda_j = d_j^2$), which squares the condition number:
-   $$\kappa_2(X_c^\top X_c) = \frac{d_1^2}{d_r^2} = \kappa_2(X_c)^2.$$
-2. **Rank deficiency from constant border pixels:** On our centered Fashion-MNIST footwear training matrix ($12\,000 \times 784$), $1$ border pixel has exact zero variance and $95$ pixels have $\text{sd} < 0.01$. Consequently, the effective numerical rank (singular values $> 10^{-10}$) is only **$755 / 784$**, meaning $29$ dimensions are numerically rank-deficient.
-3. **Catastrophic cancellation in IEEE 754 floating-point arithmetic:** Standard double-precision floating-point arithmetic (IEEE 754 binary64) has machine epsilon $\varepsilon_{\text{mach}} \approx 2.22 \times 10^{-16}$, corresponding to roughly $15.7$ significant decimal digits. Across the $755$ positive singular values of our data, we observe:
-   $$\kappa_2(X_c) = 6.45 \times 10^6 \quad \Longrightarrow \quad \kappa_2(X_c^\top X_c) = \kappa_2(X_c)^2 = 4.16 \times 10^{13}.$$
-   While direct Thin-SVD on $X_c$ loses roughly $\log_{10}(6.45 \times 10^6) \approx 6.8$ digits—retaining approximately $9$ accurate digits—forming $X_c^\top X_c$ loses roughly $\log_{10}(4.16 \times 10^{13}) \approx 13.6$ digits. Small eigenvalues and their corresponding trailing eigenvectors are therefore severely corrupted by catastrophic cancellation when subtracting nearly equal products in $X_c^\top X_c$.
+```{r tbl-fit-diagnostics}
+diag_tbl <- cv$diagnostics
+diag_tbl$warnings[nchar(diag_tbl$warnings) == 0L] <- "None"
+diag_tbl$warnings[grepl("0 oder 1|0 or 1", diag_tbl$warnings)] <- "Fitted prob. 0 or 1"
+knitr::kable(
+  diag_tbl[, c("fold", "model", "k", "lambda_min", "converged", "irls_iterations", "rank", "warnings")],
+  digits = 5,
+  col.names = c("Fold", "Model", "K", "Lambda min", "Converged", "IRLS iter.", "Rank", "Warnings"),
+  caption = "Convergence and design-rank diagnostics across outer CV folds."
+)
+```
 
-Using Base R's `svd(X_centered)` avoids forming $X_c^\top X_c$ entirely and computes the **Thin-SVD** ($U \in \mathbb{R}^{12\,000 \times 784}$ rather than the memory-prohibitive full $12\,000 \times 12\,000$ factor, which would exceed $1.1\text{ GB}$ in double precision). On our training set, the Thin-SVD completes in $\approx 10.6\text{ s}$; the systematic `microbenchmark` runtime comparison against `eigen(crossprod(X_c))` is integrated in the benchmarking subsection below.
+All unpenalized models converged with full design rank (24 columns including intercept) in 9 IRLS iterations for PCA GLM and 6 for Raw-pixel GLM. Folds 1 and 4 of PCA GLM warned that fitted probabilities hit numerical 0 or 1. To check whether near-separation inflated Wald standard errors (the Hauck-Donner effect), `check_hauck_donner()` compares Wald p-values against likelihood-ratio tests (`drop1(..., test = "Chisq")`) on the full training PCA GLM. That fit converged in `r cv$hauck_donner$irls_iterationen` IRLS steps with modest coefficients (largest $|\hat{\beta}| = `r cv$hauck_donner$max_koeffizient`$ on `PC22`, largest SE `r cv$hauck_donner$max_std_fehler` on `PC23`), 17 of 23 components had LRT $p < 0.01$, and `r cv$hauck_donner$anzahl_verdacht` showed a Hauck-Donner flag. The boundary warnings come from a few clear-cut shoes rather than complete separation.
 
-## Optimization and Convergence
+```{r tbl-hauck-donner}
+hd_tbl <- cv$hauck_donner$tabelle
+fmt_p <- function(p) ifelse(p < 1e-4, "< 0.0001", sprintf("%.4f", p))
+hd_tbl$Wald_p <- fmt_p(hd_tbl$Wald_p)
+hd_tbl$LRT_p  <- fmt_p(hd_tbl$LRT_p)
+knitr::kable(
+  hd_tbl,
+  align = c("l", "r", "r", "r", "r", "c"),
+  col.names = c("Component", "Estimate", "Std. Error", "Wald p", "LRT p", "Hauck-Donner flag"),
+  caption = "Wald vs. likelihood-ratio test diagnostics for the full training PCA GLM (K = 23)."
+)
+```
 
-*IRLS / Newton-Raphson in `glm()`, local quadratic convergence, quasi-complete separation, and the Hauck-Donner effect motivating regularization in `glmnet`.*
+# Limitations and next steps
 
-# Ethics and Limitations
+Fashion-MNIST consists of centered catalog photos from one retailer, and our 50/50 subset does not reflect real-world class prevalence. Grayscale $28 \times 28$ images discard color and fine texture, and pixel-grid models are not invariant to shifts or rotations. Before final submission, we will integrate Roman's outlier and robustness diagnostics (`R/04_outliers_robust.R`), add Romeo's SVD runtime benchmark, and run one final evaluation on the locked test set (`data/fashion-mnist_test.csv`) after the Project Clinic on 07.01.2027.
 
-Fashion-MNIST contains product images from a single retailer. Our balanced two-class subset does not reflect how often different shoe types occur outside the dataset. At 28 × 28 pixels in grayscale, the images omit colour and fine details, and the pixel-based models have no built-in invariance to shifts or rotations. The results therefore describe this benchmark and these two classes. Whether the models generalize to photos taken under different conditions would need separate validation.
-
-# Reproducibility and Session Information
+# Session information
 
 ```{r session-info}
 sessionInfo()
