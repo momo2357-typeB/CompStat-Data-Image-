@@ -6,13 +6,11 @@
 # Purpose:
 #   - Modular 28x28 upright grayscale image plotter using Base R image()
 #   - Class-wise mean & pixel-wise variance maps (highlight zero-variance border)
-#   - Multivariate visualization (PC1 vs. PC2 score scatterplot with ellipses)
-#   - Uncertainty visualization (cumulative variance explained with CV/bootstrap band)
+#   - Intensity & active-pixel distributions (histograms and boxplots)
+#   - Pixel variance uncertainty visualization (95% confidence band)
 # ==============================================================================
 
 #' Plot a single 784-length Fashion-MNIST pixel vector upright (28x28)
-#'
-#' This function takes a numeric vector of length 784 (representing a flattened 28x28 grayscale image)
 #'
 #' @param pixel_vec Numeric vector of length 784 (row-major order).
 #' @param title Optional plot title.
@@ -33,15 +31,16 @@ plot_fashion_image <- function(pixel_vec, title = "",
     col = col,
     zlim = zlim,
     axes = FALSE,
-    asp = 1,
+    xaxs = "i",
+    yaxs = "i",
     xlab = "",
     ylab = "",
     main = title
   )
-  box()
+  box(col = "gray40")
 }
 
-# Aufbereitete Trainingsdaten laden
+# Load prepared training data
 prep <- readRDS("output/models/train_prepared.rds")
 X <- prep$X
 y <- prep$y
@@ -49,81 +48,123 @@ label <- prep$label
 
 dir.create("output/figures", recursive = TRUE, showWarnings = FALSE)
 
-# 1. Zufällige Beispielbilder beider Klassen (Orientierungs-Check)
+# Colorblind-friendly Okabe-Ito colors (consistent across all project plots)
+col_sneaker_solid <- "#0072B2"
+col_boot_solid    <- "#D55E00"
+col_sneaker_alpha <- adjustcolor(col_sneaker_solid, alpha.f = 0.45)
+col_boot_alpha    <- adjustcolor(col_boot_solid, alpha.f = 0.45)
+
+# 1. Random sample images of both classes (orientation check)
 set.seed(123)
-idx_sneaker <- sample(which(y == 0), 4)
-idx_boot <- sample(which(y == 1), 4)
+idx_sneaker <- sample(which(y == 0), 4L)
+idx_boot    <- sample(which(y == 1), 4L)
 
-png("output/figures/eda_sample_images.png", width = 1400, height = 750, res = 150)
-par(mfrow = c(2, 4), mar = c(1, 1, 2.5, 1))
-for (i in idx_sneaker) plot_fashion_image(X[i, ], title = paste("Sneaker #", i), zlim = c(0, 1))
-for (i in idx_boot) plot_fashion_image(X[i, ], title = paste("Ankle boot #", i), zlim = c(0, 1))
+png("output/figures/eda_sample_images.png", width = 1400, height = 780, res = 150)
+op <- par(mfrow = c(2, 4), pty = "s", mar = c(0.8, 0.8, 2.2, 0.8), oma = c(0.5, 0.5, 2.2, 0.5))
+for (i in idx_sneaker) plot_fashion_image(X[i, ], title = sprintf("Sneaker #%d", i), zlim = c(0, 1))
+for (i in idx_boot)    plot_fashion_image(X[i, ], title = sprintf("Ankle boot #%d", i), zlim = c(0, 1))
+mtext("Sample Fashion-MNIST Training Images (28x28 Grayscale)", outer = TRUE, side = 3, line = 0.4, cex = 1.2, font = 2)
+par(op)
 dev.off()
 
-# 2. Klassenweise Mean- und Variance-Maps
+# 2. Class-wise Mean and Variance Maps (square panels, shared scales per row)
 mean_sneaker <- colMeans(X[y == 0, ])
-mean_boot <- colMeans(X[y == 1, ])
-var_sneaker <- apply(X[y == 0, ], 2, var)
-var_boot <- apply(X[y == 1, ], 2, var)
+mean_boot    <- colMeans(X[y == 1, ])
+var_sneaker  <- apply(X[y == 0, ], 2L, var)
+var_boot     <- apply(X[y == 1, ], 2L, var)
 
-heat_col <- hcl.colors(256, "YlOrRd", rev = TRUE)
+heat_col <- hcl.colors(256L, "YlOrRd", rev = TRUE)
 
-png("output/figures/eda_mean_var_maps.png", width = 1200, height = 1150, res = 150)
-par(mfrow = c(2, 2), mar = c(1.5, 1.5, 3, 1.5))
-plot_fashion_image(mean_sneaker, title = "Mean Map: Sneaker", zlim = c(0, max(mean_sneaker, mean_boot)))
-plot_fashion_image(mean_boot, title = "Mean Map: Ankle boot", zlim = c(0, max(mean_sneaker, mean_boot)))
-plot_fashion_image(var_sneaker, title = "Variance Map: Sneaker", col = heat_col, zlim = c(0, max(var_sneaker, var_boot)))
-plot_fashion_image(var_boot, title = "Variance Map: Ankle boot", col = heat_col, zlim = c(0, max(var_sneaker, var_boot)))
+png("output/figures/eda_mean_var_maps.png", width = 1150, height = 1200, res = 150)
+op <- par(mfrow = c(2, 2), pty = "s", mar = c(1.2, 1.2, 2.6, 1.2), oma = c(0.5, 0.5, 2.2, 0.5))
+plot_fashion_image(mean_sneaker, title = "Mean Map: Sneaker",
+                   zlim = c(0, max(mean_sneaker, mean_boot)))
+plot_fashion_image(mean_boot, title = "Mean Map: Ankle boot",
+                   zlim = c(0, max(mean_sneaker, mean_boot)))
+plot_fashion_image(var_sneaker, title = "Variance Map: Sneaker", col = heat_col,
+                   zlim = c(0, max(var_sneaker, var_boot)))
+plot_fashion_image(var_boot, title = "Variance Map: Ankle boot", col = heat_col,
+                   zlim = c(0, max(var_sneaker, var_boot)))
+mtext("Class-Wise Mean Intensities and Pixel Variances (Shared Scales per Row)",
+      outer = TRUE, side = 3, line = 0.4, cex = 1.1, font = 2)
+par(op)
 dev.off()
 
-# 3. Histogramme und Boxplots (Bildhelligkeit und Anteil aktiver Pixel)
-img_mean <- rowMeans(X)
+# 3. Histograms and Boxplots (mean image intensity & active pixel fraction)
+img_mean   <- rowMeans(X)
 img_active <- rowMeans(X > 0)
 
-col_s <- adjustcolor("steelblue", alpha.f = 0.5)
-col_b <- adjustcolor("tomato", alpha.f = 0.5)
+breaks_mean   <- seq(min(img_mean), max(img_mean), length.out = 31L)
+breaks_active <- seq(min(img_active), max(img_active), length.out = 31L)
+
+h_mean_s   <- hist(img_mean[y == 0], breaks = breaks_mean, plot = FALSE)
+h_mean_b   <- hist(img_mean[y == 1], breaks = breaks_mean, plot = FALSE)
+h_active_s <- hist(img_active[y == 0], breaks = breaks_active, plot = FALSE)
+h_active_b <- hist(img_active[y == 1], breaks = breaks_active, plot = FALSE)
 
 png("output/figures/eda_intensity_dist.png", width = 1400, height = 1050, res = 150)
-par(mfrow = c(2, 2), mar = c(4, 4, 3, 1))
+op <- par(mfrow = c(2, 2), mar = c(4.2, 4.5, 3.0, 1.2), las = 1)
 
-hist(img_mean[y == 0], breaks = 30, freq = FALSE, col = col_s,
-     xlim = range(img_mean), main = "Mittlere Pixelintensität", xlab = "Intensität [0, 1]")
-hist(img_mean[y == 1], breaks = 30, freq = FALSE, col = col_b, add = TRUE)
-legend("topright", c("Sneaker", "Ankle boot"), fill = c(col_s, col_b), bty = "n")
+# Top-left: Mean pixel intensity histogram
+plot(h_mean_s, freq = FALSE, col = col_sneaker_alpha, border = "gray35",
+     xlim = range(breaks_mean), ylim = c(0, max(h_mean_s$density, h_mean_b$density) * 1.08),
+     main = "Mean Pixel Intensity Distribution", xlab = "Mean intensity [0, 1]", ylab = "Density")
+grid(col = "gray90", lty = "dotted")
+plot(h_mean_s, freq = FALSE, col = col_sneaker_alpha, border = "gray35", add = TRUE)
+plot(h_mean_b, freq = FALSE, col = col_boot_alpha, border = "gray35", add = TRUE)
+legend("topright", c("Sneaker", "Ankle boot"),
+       fill = c(col_sneaker_alpha, col_boot_alpha), border = "gray35", bty = "n")
 
-boxplot(img_mean ~ label, col = c("steelblue", "tomato"),
-        main = "Boxplot: Mittlere Intensität", xlab = "", ylab = "Intensität")
+# Top-right: Mean pixel intensity boxplot
+boxplot(img_mean ~ label, col = c(col_sneaker_solid, col_boot_solid),
+        main = "Boxplot: Mean Pixel Intensity", xlab = "", ylab = "Mean intensity [0, 1]",
+        outpch = 16, outcex = 0.55, outcol = adjustcolor("black", alpha.f = 0.4))
+grid(nx = NA, ny = NULL, col = "gray90", lty = "dotted")
 
-hist(img_active[y == 0], breaks = 30, freq = FALSE, col = col_s,
-     xlim = range(img_active), main = "Anteil aktiver Pixel (> 0)", xlab = "Anteil")
-hist(img_active[y == 1], breaks = 30, freq = FALSE, col = col_b, add = TRUE)
+# Bottom-left: Active pixel fraction histogram
+plot(h_active_s, freq = FALSE, col = col_sneaker_alpha, border = "gray35",
+     xlim = range(breaks_active), ylim = c(0, max(h_active_s$density, h_active_b$density) * 1.08),
+     main = "Fraction of Active Pixels (> 0)", xlab = "Active pixel fraction", ylab = "Density")
+grid(col = "gray90", lty = "dotted")
+plot(h_active_s, freq = FALSE, col = col_sneaker_alpha, border = "gray35", add = TRUE)
+plot(h_active_b, freq = FALSE, col = col_boot_alpha, border = "gray35", add = TRUE)
+legend("topright", c("Sneaker", "Ankle boot"),
+       fill = c(col_sneaker_alpha, col_boot_alpha), border = "gray35", bty = "n")
 
-boxplot(img_active ~ label, col = c("steelblue", "tomato"),
-        main = "Boxplot: Aktive Pixel", xlab = "", ylab = "Anteil")
+# Bottom-right: Active pixel fraction boxplot
+boxplot(img_active ~ label, col = c(col_sneaker_solid, col_boot_solid),
+        main = "Boxplot: Active Pixel Fraction", xlab = "", ylab = "Active pixel fraction",
+        outpch = 16, outcex = 0.55, outcol = adjustcolor("black", alpha.f = 0.4))
+grid(nx = NA, ny = NULL, col = "gray90", lty = "dotted")
+
+par(op)
 dev.off()
 
-# 4. Varianz-Unsicherheitskurve (sortierte Pixelvarianz + 95%-Konfidenzband)
+# 4. Sorted Pixel Variance with 95% Confidence Band
 v_s <- sort(var_sneaker, decreasing = TRUE)
 v_b <- sort(var_boot, decreasing = TRUE)
-n <- sum(y == 0) # 6000 Bilder pro Klasse
+n_class <- sum(y == 0) # 6,000 images per class
 
-ci_s_low <- (n - 1) * v_s / qchisq(0.975, df = n - 1)
-ci_s_high <- (n - 1) * v_s / qchisq(0.025, df = n - 1)
-ci_b_low <- (n - 1) * v_b / qchisq(0.975, df = n - 1)
-ci_b_high <- (n - 1) * v_b / qchisq(0.025, df = n - 1)
+ci_s_low  <- (n_class - 1) * v_s / qchisq(0.975, df = n_class - 1)
+ci_s_high <- (n_class - 1) * v_s / qchisq(0.025, df = n_class - 1)
+ci_b_low  <- (n_class - 1) * v_b / qchisq(0.975, df = n_class - 1)
+ci_b_high <- (n_class - 1) * v_b / qchisq(0.025, df = n_class - 1)
 
-ranks <- 1:784
+ranks <- seq_along(v_s)
 
-png("output/figures/eda_variance_uncertainty.png", width = 1300, height = 800, res = 150)
-plot(ranks, v_b, type = "l", col = "tomato", lwd = 2, ylim = c(0, max(ci_b_high)),
-     main = "Sortierte Pixelvarianz mit 95%-Konfidenzband",
-     xlab = "Pixel-Rang (absteigend sortiert)", ylab = "Stichprobenvarianz s²")
-lines(ranks, v_s, col = "steelblue", lwd = 2)
-
-polygon(c(ranks, rev(ranks)), c(ci_b_low, rev(ci_b_high)), col = col_b, border = NA)
-polygon(c(ranks, rev(ranks)), c(ci_s_low, rev(ci_s_high)), col = col_s, border = NA)
-
-legend("topright", c("Ankle boot", "Sneaker"), col = c("tomato", "steelblue"), lwd = 2, bty = "n")
+png("output/figures/eda_variance_uncertainty.png", width = 1300, height = 780, res = 150)
+op <- par(mar = c(4.5, 4.8, 3.2, 1.5), las = 1)
+plot(ranks, v_b, type = "n", ylim = c(0, max(ci_b_high) * 1.05),
+     main = "Sorted Pixel Variance with 95% Confidence Band",
+     xlab = "Pixel Rank (Descending Variance)", ylab = expression("Sample Variance " * s^2))
+grid(col = "gray88", lty = "dotted")
+polygon(c(ranks, rev(ranks)), c(ci_b_low, rev(ci_b_high)), col = col_boot_alpha, border = NA)
+polygon(c(ranks, rev(ranks)), c(ci_s_low, rev(ci_s_high)), col = col_sneaker_alpha, border = NA)
+lines(ranks, v_b, col = col_boot_solid, lwd = 2)
+lines(ranks, v_s, col = col_sneaker_solid, lwd = 2)
+legend("topright", c("Ankle boot (n = 6,000)", "Sneaker (n = 6,000)"),
+       col = c(col_boot_solid, col_sneaker_solid), lwd = 2.2, bty = "n")
+par(op)
 dev.off()
 
 message("[02_eda_plots] EDA figures saved to output/figures/.")

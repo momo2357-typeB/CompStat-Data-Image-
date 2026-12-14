@@ -155,28 +155,40 @@ plot_models_cv <- function(results) {
   curves <- lapply(models, function(m) classification_curve(y, results$predictions[[m]]))
   bins <- lapply(models, function(m) calibration_bins(y, results$predictions[[m]]))
   for (m in seq_along(models)) stopifnot(sum(bins[[m]]$n) == length(y))
-  old <- par(mfrow = c(1, 3), mar = c(4, 4, 3, 1))
+  old <- par(mfrow = c(1, 3), mar = c(4.2, 4.4, 3.0, 1.2), las = 1)
   on.exit(par(old), add = TRUE)
+
+  roc_labels <- sprintf("%s (AUC = %.4f)", models, results$summary$roc_auc)
+  pr_labels  <- sprintf("%s (PR = %.4f)", models, results$summary$pr_auc)
+
   plot(NA, xlim = c(0, 1), ylim = c(0, 1), xlab = "False positive rate",
-       ylab = "True positive rate", main = "ROC")
-  abline(0, 1, col = "grey70")
+       ylab = "True positive rate", main = "ROC Curve (5-Fold CV)")
+  grid(col = "gray90", lty = "dotted")
+  abline(0, 1, col = "grey65", lty = 2)
   for (i in seq_along(models)) {
-    lines(curves[[i]]$fpr, curves[[i]]$recall, col = cols[i], lty = ltys[i], lwd = 2)
+    lines(curves[[i]]$fpr, curves[[i]]$recall, col = cols[i], lty = ltys[i], lwd = 2.2)
   }
-  legend("bottomright", models, col = cols, lty = ltys, lwd = 2, bty = "n", cex = 0.75)
+  legend("bottomright", roc_labels, col = cols, lty = ltys, lwd = 2.2, bty = "n", cex = 0.85)
+
   plot(NA, xlim = c(0, 1), ylim = c(0, 1), xlab = "Recall", ylab = "Precision",
-       main = "Precision-Recall")
-  abline(h = mean(y), col = "grey70")
+       main = "Precision-Recall Curve")
+  grid(col = "gray90", lty = "dotted")
+  abline(h = mean(y), col = "grey65", lty = 2)
   for (i in seq_along(models)) {
-    lines(curves[[i]]$recall, curves[[i]]$precision, col = cols[i], lty = ltys[i], lwd = 2)
+    lines(curves[[i]]$recall, curves[[i]]$precision, col = cols[i], lty = ltys[i], lwd = 2.2)
   }
+  legend("bottomleft", pr_labels, col = cols, lty = ltys, lwd = 2.2, bty = "n", cex = 0.85)
+
   plot(NA, xlim = c(0, 1), ylim = c(0, 1), xlab = "Mean predicted probability",
-       ylab = "Observed ankle-boot fraction", main = "Calibration")
-  abline(0, 1, col = "grey70")
+       ylab = "Observed ankle-boot fraction", main = "Calibration Curve")
+  grid(col = "gray90", lty = "dotted")
+  abline(0, 1, col = "grey65", lty = 2)
   for (i in seq_along(models)) {
     lines(bins[[i]]$mean_predicted, bins[[i]]$observed, type = "b", pch = 14 + i,
-          col = cols[i], lty = ltys[i], lwd = 2)
+          col = cols[i], lty = ltys[i], lwd = 2.2)
   }
+  legend("topleft", models, col = cols, lty = ltys, pch = 14 + seq_along(models),
+         lwd = 2.2, bty = "n", cex = 0.85)
   invisible(results)
 }
 

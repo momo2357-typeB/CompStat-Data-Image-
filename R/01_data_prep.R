@@ -15,7 +15,7 @@
 #   approval (07.01.2027). No setwd(); use relative paths only.
 # ==============================================================================
 
-message("[01_data_prep] Module placeholder ready for implementation on feature/data-wrangling.")
+message("[01_data_prep] Loading raw Fashion-MNIST training splits...")
 
 set.seed(123)
 
@@ -68,3 +68,7 @@ train_prepared <- list(
 )
 
 saveRDS(train_prepared, "output/models/train_prepared.rds")
+message(sprintf(
+  "[01_data_prep] Saved prepared training data (%d x %d, %d stratified folds) to output/models/train_prepared.rds",
+  nrow(X), ncol(X), n_folds
+))

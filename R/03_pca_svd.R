@@ -24,8 +24,10 @@ load_training_data <- function(
   if (file.exists(prep_path)) {
     message("[03_pca_svd] Loading prepared training data from: ", prep_path)
     prep <- readRDS(prep_path)
-    X_train <- prep$X_train
-    y_train <- prep$y_train
+    # Support both prep$X / prep$y (from R/01_data_prep.R) and prep$X_train / prep$y_train
+    X_train <- if (!is.null(prep$X)) prep$X else prep$X_train
+    y_train <- if (!is.null(prep$y)) prep$y else prep$y_train
+    stopifnot(is.matrix(X_train), is.numeric(X_train), length(y_train) == nrow(X_train))
   } else {
     stopifnot(file.exists(csv_path))
     message("[03_pca_svd] Loading fallback CSV from: ", csv_path)
@@ -136,7 +138,7 @@ plot_scree_cumulative <- function(
   dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
 
   png(filename = out_path, width = 1200, height = 520, res = 130)
-  op <- par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3.2, 1.5))
+  op <- par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3.2, 1.5), las = 1)
   on.exit({
     par(op)
     dev.off()
@@ -235,8 +237,8 @@ plot_eigenimages <- function(
   # Diverging palette: Blue = negative loading, White = zero, Red = positive loading
   div_pal <- colorRampPalette(c("#2166ac", "#f7f7f7", "#b2182b"))(256L)
 
-  png(filename = out_path, width = 1200, height = 820, res = 130)
-  op <- par(mfrow = c(2, 3), mar = c(1.5, 1.5, 3.0, 1.5), oma = c(2.5, 0.5, 2.5, 0.5))
+  png(filename = out_path, width = 1200, height = 840, res = 130)
+  op <- par(mfrow = c(2, 3), pty = "s", mar = c(1.2, 1.2, 2.8, 1.2), oma = c(2.5, 0.5, 2.5, 0.5))
   on.exit({
     par(op)
     dev.off()
@@ -253,6 +255,8 @@ plot_eigenimages <- function(
       zlim = c(-max_abs, max_abs),
       col  = div_pal,
       axes = FALSE,
+      xaxs = "i",
+      yaxs = "i",
       xlab = "",
       ylab = "",
       main = sprintf("Eigenimage PC%d (%.1f%% var.)", j, var_explained[j] * 100)
