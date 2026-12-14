@@ -1,0 +1,560 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{5}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\usepackage{longtable,booktabs,array}
+\usepackage{calc} % for calculating minipage widths
+% Correct order of tables after \paragraph or \subparagraph
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+% Allow footnotes in longtable head/foot
+\IfFileExists{footnotehyper.sty}{\usepackage{footnotehyper}}{\usepackage{footnote}}
+\makesavenoteenv{longtable}
+\usepackage{graphicx}
+\makeatletter
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{% scales image to fit in text height/width
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi% select the smaller of both
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi%
+}
+% Set default figure placement to htbp
+\def\fps@figure{htbp}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  pdftitle={Fashion-MNIST Image Classification: Sneakers vs.~Ankle Boots},
+  pdfauthor={Justus Becker; Samuel Oberascher; Roman Zulehner; Lisa Stadler; Romeo Agha Mohammadi Sareshgi},
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\title{Fashion-MNIST Image Classification: Sneakers vs.~Ankle Boots}
+\usepackage{etoolbox}
+\makeatletter
+\providecommand{\subtitle}[1]{% add subtitle to \maketitle
+  \apptocmd{\@title}{\par {\large #1 \par}}{}{}
+}
+\makeatother
+\subtitle{107.258 Computational Statistics (WS 2026/27, TU Wien) - Group
+12}
+\author{Justus Becker \and Samuel Oberascher \and Roman
+Zulehner \and Lisa Stadler \and Romeo Agha Mohammadi Sareshgi}
+\date{2026-12-14}
+
+\begin{document}
+\maketitle
+
+{
+\setcounter{tocdepth}{2}
+\tableofcontents
+}
+\section{Data and exploratory
+analysis}\label{data-and-exploratory-analysis}
+
+We use
+\href{https://github.com/zalandoresearch/fashion-mnist}{Fashion-MNIST}
+(Zalando Research, MIT License). From the 60,000 training images
+(\texttt{data/fashion-mnist\_train1.csv} and \texttt{train2.csv}),
+\texttt{R/01\_data\_prep.R} filters 6,000 sneakers (class 7, coded
+\texttt{0}) and 6,000 ankle boots (class 9, coded \texttt{1}), scales
+the 784 pixel intensities from \texttt{{[}0,\ 255{]}} to
+\texttt{{[}0,\ 1{]}}, verifies there are no missing values, and creates
+five stratified folds (\texttt{set.seed(123)}, 1,200 images per class
+per fold). The separate test set (\texttt{data/fashion-mnist\_test.csv})
+has not been opened and stays locked until after the Project Clinic on
+07.01.2027.
+
+\begin{figure}
+
+{\centering \includegraphics[width=0.88\linewidth]{../output/figures/eda_sample_images} 
+
+}
+
+\caption{Four random sneakers (top) and four ankle boots (bottom) from the training set rendered upright at 28x28 (R/02_eda_plots.R).}\label{fig:fig-eda-samples}
+\end{figure}
+
+The sample images confirm upright Base R \texttt{image()} orientation
+and show why misclassifications happen: high-top sneakers such as \#4378
+and \#1023 look close to ankle boots.
+
+\begin{figure}
+
+{\centering \includegraphics[width=0.88\linewidth]{../output/figures/eda_mean_var_maps} 
+
+}
+
+\caption{Class-wise mean intensities (top) and pixel variances (bottom) on shared scales per row.}\label{fig:fig-eda-mean-var}
+\end{figure}
+
+Mean images show the taller ankle shaft of boots versus the lower
+sneaker profile. Pixel variance concentrates around the shaft, heel and
+sole edges, while the outer border stays near zero.
+
+\begin{figure}
+
+{\centering \includegraphics[width=0.88\linewidth]{../output/figures/eda_intensity_dist} 
+
+}
+
+\caption{Distributions of mean image intensity (top) and fraction of active non-zero pixels (bottom) by class.}\label{fig:fig-eda-intensity}
+\end{figure}
+
+Ankle boots are darker on average (mean intensity 0.302 vs.~0.168;
+medians 0.297 vs.~0.162) and cover more of the \(28 \times 28\) grid
+(mean active fraction 0.486 vs.~0.338), though both classes overlap
+through the middle of the range.
+
+\begin{figure}
+
+{\centering \includegraphics[width=0.88\linewidth]{../output/figures/eda_variance_uncertainty} 
+
+}
+
+\caption{Sorted pixel sample variances with 95\% confidence bands (n = 6,000 images per class).}\label{fig:fig-eda-uncertainty}
+\end{figure}
+
+Ankle boots have higher pixel variance across active pixels, and both
+curves drop to zero at the image border. Across all 12,000 training
+images, 1 border pixel has exact zero variance (\texttt{sd\ ==\ 0}) and
+95 pixels have standard deviation below 0.01.
+
+\section{Dimensionality reduction and numerical linear
+algebra}\label{dimensionality-reduction-and-numerical-linear-algebra}
+
+In \texttt{R/03\_pca\_svd.R}, we center the \(12\,000 \times 784\)
+training matrix by subtracting the column means
+\(\bar{x}_{\text{train}}\) (residual column mean at most
+\(7.02 \times 10^{-14}\)). We keep \texttt{scale\ =\ FALSE} because all
+pixels share the same \texttt{{[}0,\ 1{]}} scale, and dividing by
+standard deviations fails on the zero-variance pixel while magnifying
+border noise.
+
+We compute PCA via Base R's Thin Singular Value Decomposition
+(\texttt{svd(X\_centered)}): \(X_c = U \Sigma V^\top\), with scores
+\(Z = U \Sigma\). Direct Thin-SVD avoids forming the \(784 \times 784\)
+Gram matrix \(X_c^\top X_c\). On our training data, only 755 of 784
+singular values exceed \(10^{-10}\) (29 dimensions are numerically
+rank-deficient), and \(\kappa_2(X_c) = 6.45 \times 10^6\). Forming
+\(X_c^\top X_c\) squares the condition number to
+\(\kappa_2(X_c^\top X_c) = 4.16 \times 10^{13}\). In IEEE 754 double
+precision (\(\approx 15.7\) decimal digits), direct SVD loses roughly
+6.8 digits (keeping \textasciitilde9 accurate digits), whereas
+\(X_c^\top X_c\) loses roughly 13.6 digits to cancellation and degrades
+trailing eigenvalues. Thin-SVD also avoids allocating a
+\(12\,000 \times 12\,000\) left factor (\textgreater1.1 GB) and ran in
+10.6 seconds. Saving \(\bar{x}_{\text{train}}\) and leading columns of
+\(V\) in \texttt{output/models/pca\_svd.rds} lets us project future test
+data via \((X_{\text{new}} - \mathbf{1}\bar{x}_{\text{train}}^\top)V_K\)
+without leakage.
+
+\emph{Pending: \texttt{microbenchmark} runtime comparison of
+\texttt{svd(X\_c)} vs.~\texttt{eigen(crossprod(X\_c))}.}
+
+\begin{figure}
+
+{\centering \includegraphics[width=0.88\linewidth]{../output/figures/fig_03_scree_cumulative} 
+
+}
+
+\caption{Scree plot of the first 30 principal components (left) and cumulative variance up to 150 components (right), marking the 80\% threshold at K = 23.}\label{fig:fig-scree}
+\end{figure}
+
+The first six components account for 65.7\% of total variance
+(\texttt{PC1} = 39.9\%, \texttt{PC2} = 11.3\%, \texttt{PC3} = 6.7\%,
+\texttt{PC4} = 3.4\%, \texttt{PC5} = 2.5\%, \texttt{PC6} = 1.9\%).
+Keeping \(K = 23\) reaches 80.15\% variance while cutting dimensionality
+by 97.1\% (784 to 23); reaching 90\% or 95\% would take \(K = 73\) or
+\(K = 151\). With \(K = 23\), \(n = 12\,000\) also stays well above
+\(2K = 46\) for robust covariance estimation.
+
+\begin{figure}
+
+{\centering \includegraphics[width=0.88\linewidth]{../output/figures/fig_03_eigenimages} 
+
+}
+
+\caption{First six columns of V reshaped to upright 28x28 eigenimages (blue = negative loading, white = zero, red = positive loading).}\label{fig:fig-eigenimages}
+\end{figure}
+
+PC1 (39.9\%) separates the two classes: positive loadings (red) sit on
+the high ankle cuff and thick sole/heel, while negative loadings (blue)
+sit on the low sneaker forefoot (mean PC1 score \(-3.60\) for sneakers
+vs.~\(+3.60\) for ankle boots). PC2 (11.3\%) contrasts the upper collar
+rim and sole edge against the center of the shoe, tracking silhouette
+height within classes. PC3 (6.7\%) contrasts upper-body darkness against
+a lower sole stripe. PC4 to PC6 pick up toe and sole curvature (PC4),
+the instep-to-ankle angle (PC5) and the heel counter (PC6).
+
+\section{Outlier detection and robust sensitivity
+analysis}\label{outlier-detection-and-robust-sensitivity-analysis}
+
+\emph{Pending (\texttt{R/04\_outliers\_robust.R}): multivariate
+score-space outliers via \texttt{CovMcd} (\(\chi^2_{23, 0.975}\)),
+ROBPCA (\texttt{PcaHubert}) with plots of flagged shoes, GLM influence
+diagnostics (deviance residuals, hat values, Cook's distance), and a
+sensitivity comparison against \texttt{glmrob}.}
+
+\section{Classification, cross-validation and convergence
+diagnostics}\label{classification-cross-validation-and-convergence-diagnostics}
+
+In \texttt{R/05\_models\_cv.R}, we evaluate three binary logistic models
+on the five stratified folds: unpenalized logistic regression
+(\texttt{glm}) on PCA scores, L1-penalized Lasso logistic regression
+(\texttt{glmnet}) on those scores, and an unpenalized \texttt{glm}
+baseline on raw pixels. Inside each outer split, we refit centering and
+Thin-SVD on the four training folds only and keep the smallest \(K\)
+reaching 80\% variance (\(K = 23\) in every fold). The raw-pixel
+baseline takes the 23 highest-variance pixels from that training split.
+
+Lasso logistic regression is our one method beyond the course lectures.
+It extends standard logistic regression by adding an L1 penalty
+\(\lambda \sum_{j=1}^K |\beta_j|\) to the negative binomial
+log-likelihood, shrinking weak or unstable coefficients toward zero. We
+tune \(\lambda\) by inner cross-validation (minimizing binomial deviance
+across the four outer training folds with that split's PCA basis fixed);
+the outer validation fold is never touched during PCA or \(\lambda\)
+selection.
+
+\begin{longtable}[]{@{}lrrrrr@{}}
+\caption{Five-fold cross-validation metrics on the training set (mean
+across folds).}\tabularnewline
+\toprule\noalign{}
+Model & ROC-AUC & ROC-AUC SD & PR-AUC & Brier score & Accuracy \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+Model & ROC-AUC & ROC-AUC SD & PR-AUC & Brier score & Accuracy \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+PCA GLM & 0.9877 & 0.002 & 0.9869 & 0.0393 & 0.9477 \\
+PCA Lasso & 0.9876 & 0.002 & 0.9869 & 0.0394 & 0.9472 \\
+Raw-pixel GLM & 0.9722 & 0.004 & 0.9642 & 0.0613 & 0.9176 \\
+\end{longtable}
+
+Both PCA models clearly outperform the 23-pixel baseline across every
+metric (accuracy 94.77\% and 94.73\% vs.~91.76\%, Brier score 0.0393 and
+0.0394 vs.~0.0613), confirming that 23 orthogonal components carry much
+more class information than 23 single pixels. PCA Lasso chose tiny
+penalties
+(\(\lambda_{\min} \in [8.9 \times 10^{-5}, 1.4 \times 10^{-4}]\)) and
+differs from PCA GLM by less than 0.0001 in ROC-AUC, so L1 shrinkage
+adds no practical benefit on orthogonal PC scores here.
+
+\begin{figure}
+
+{\centering \includegraphics[width=0.88\linewidth]{../output/figures/fig_05_models_cv} 
+
+}
+
+\caption{Pooled out-of-fold ROC, precision-recall and calibration curves from five-fold cross-validation (ankle boot = positive class).}\label{fig:fig-models-cv}
+\end{figure}
+
+Calibration curves for both PCA models stay close to the diagonal across
+all ten bins, whereas the raw-pixel baseline drifts off the diagonal in
+the middle bins (0.2 to 0.6). At threshold 0.50, errors are balanced
+across classes (303 false positives and 325 false negatives for PCA GLM
+vs.~493 and 496 for the raw-pixel baseline).
+
+\begin{longtable}[]{@{}lrr@{}}
+\caption{PCA GLM pooled out-of-fold confusion matrix at threshold 0.50
+(rows = actual, columns = predicted).}\tabularnewline
+\toprule\noalign{}
+& Sneaker & Ankle boot \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+& Sneaker & Ankle boot \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Sneaker & 5697 & 303 \\
+Ankle boot & 325 & 5675 \\
+\end{longtable}
+
+\begin{longtable}[]{@{}lrr@{}}
+\caption{PCA Lasso pooled out-of-fold confusion matrix at threshold 0.50
+(rows = actual, columns = predicted).}\tabularnewline
+\toprule\noalign{}
+& Sneaker & Ankle boot \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+& Sneaker & Ankle boot \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Sneaker & 5693 & 307 \\
+Ankle boot & 326 & 5674 \\
+\end{longtable}
+
+\begin{longtable}[]{@{}lrr@{}}
+\caption{Raw-pixel GLM pooled out-of-fold confusion matrix at threshold
+0.50 (rows = actual, columns = predicted).}\tabularnewline
+\toprule\noalign{}
+& Sneaker & Ankle boot \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+& Sneaker & Ankle boot \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Sneaker & 5507 & 493 \\
+Ankle boot & 496 & 5504 \\
+\end{longtable}
+
+\begin{longtable}[]{@{}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.0633}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1772}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.0380}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1392}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1266}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1392}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.0633}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.2532}}@{}}
+\caption{Convergence and design-rank diagnostics across outer CV
+folds.}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedleft
+Fold
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Model
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+K
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Lambda min
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Converged
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+IRLS iter.
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Rank
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Warnings
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedleft
+Fold
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Model
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+K
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Lambda min
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Converged
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+IRLS iter.
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Rank
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Warnings
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+1 & PCA GLM & 23 & NA & TRUE & 9 & 24 & Fitted prob. 0 or 1 \\
+1 & PCA Lasso & 23 & 0.00009 & NA & NA & NA & None \\
+1 & Raw-pixel GLM & 23 & NA & TRUE & 6 & 24 & None \\
+2 & PCA GLM & 23 & NA & TRUE & 9 & 24 & None \\
+2 & PCA Lasso & 23 & 0.00010 & NA & NA & NA & None \\
+2 & Raw-pixel GLM & 23 & NA & TRUE & 6 & 24 & None \\
+3 & PCA GLM & 23 & NA & TRUE & 9 & 24 & None \\
+3 & PCA Lasso & 23 & 0.00014 & NA & NA & NA & None \\
+3 & Raw-pixel GLM & 23 & NA & TRUE & 6 & 24 & None \\
+4 & PCA GLM & 23 & NA & TRUE & 9 & 24 & Fitted prob. 0 or 1 \\
+4 & PCA Lasso & 23 & 0.00011 & NA & NA & NA & None \\
+4 & Raw-pixel GLM & 23 & NA & TRUE & 6 & 24 & None \\
+5 & PCA GLM & 23 & NA & TRUE & 9 & 24 & None \\
+5 & PCA Lasso & 23 & 0.00012 & NA & NA & NA & None \\
+5 & Raw-pixel GLM & 23 & NA & TRUE & 6 & 24 & None \\
+\end{longtable}
+
+All unpenalized models converged with full design rank (24 columns
+including intercept) in 9 IRLS iterations for PCA GLM and 6 for
+Raw-pixel GLM. Folds 1 and 4 of PCA GLM warned that fitted probabilities
+hit numerical 0 or 1. To check whether near-separation inflated Wald
+standard errors (the Hauck-Donner effect),
+\texttt{check\_hauck\_donner()} compares Wald p-values against
+likelihood-ratio tests (\texttt{drop1(...,\ test\ =\ "Chisq")}) on the
+full training PCA GLM. That fit converged in 9 IRLS steps with modest
+coefficients (largest \(|\hat{\beta}| = 2.45\) on \texttt{PC22}, largest
+SE 0.143 on \texttt{PC23}), 17 of 23 components had LRT \(p < 0.01\),
+and 0 showed a Hauck-Donner flag. The boundary warnings come from a few
+clear-cut shoes rather than complete separation.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.1493}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.1343}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.1642}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.1343}}
+  >{\raggedleft\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.1343}}
+  >{\centering\arraybackslash}p{(\linewidth - 10\tabcolsep) * \real{0.2836}}@{}}
+\caption{Wald vs.~likelihood-ratio test diagnostics for the full
+training PCA GLM (K = 23).}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Component
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Estimate
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Std. Error
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Wald p
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+LRT p
+\end{minipage} & \begin{minipage}[b]{\linewidth}\centering
+Hauck-Donner flag
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Component
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Estimate
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Std. Error
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+Wald p
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedleft
+LRT p
+\end{minipage} & \begin{minipage}[b]{\linewidth}\centering
+Hauck-Donner flag
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+PC1 & 1.535 & 0.048 & \textless{} 0.0001 & \textless{} 0.0001 & FALSE \\
+PC2 & 0.465 & 0.070 & \textless{} 0.0001 & \textless{} 0.0001 & FALSE \\
+PC3 & -0.192 & 0.054 & 0.0004 & 0.0002 & FALSE \\
+PC4 & -0.727 & 0.094 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC5 & -0.785 & 0.085 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC6 & -0.362 & 0.052 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC7 & -0.153 & 0.083 & 0.0634 & 0.0646 & FALSE \\
+PC8 & -0.478 & 0.078 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC9 & 0.023 & 0.106 & 0.8260 & 0.8260 & FALSE \\
+PC10 & -0.593 & 0.089 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC11 & 0.421 & 0.090 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC12 & -0.040 & 0.088 & 0.6530 & 0.6540 & FALSE \\
+PC13 & -0.228 & 0.103 & 0.0276 & 0.0277 & FALSE \\
+PC14 & 0.134 & 0.116 & 0.2480 & 0.2480 & FALSE \\
+PC15 & 0.544 & 0.094 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC16 & 1.006 & 0.120 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC17 & -0.379 & 0.128 & 0.0031 & 0.0029 & FALSE \\
+PC18 & -0.823 & 0.128 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC19 & -0.929 & 0.135 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC20 & -1.463 & 0.109 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC21 & -0.206 & 0.125 & 0.0988 & 0.0977 & FALSE \\
+PC22 & -2.450 & 0.134 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+PC23 & 1.133 & 0.143 & \textless{} 0.0001 & \textless{} 0.0001 &
+FALSE \\
+\end{longtable}
+
+\section{Limitations and next steps}\label{limitations-and-next-steps}
+
+Fashion-MNIST consists of centered catalog photos from one retailer, and
+our 50/50 subset does not reflect real-world class prevalence. Grayscale
+\(28 \times 28\) images discard color and fine texture, and pixel-grid
+models are not invariant to shifts or rotations. Before final
+submission, we will integrate Roman's outlier and robustness diagnostics
+(\texttt{R/04\_outliers\_robust.R}), add Romeo's SVD runtime benchmark,
+and run one final evaluation on the locked test set
+(\texttt{data/fashion-mnist\_test.csv}) after the Project Clinic on
+07.01.2027.
+
+\section{Session information}\label{session-information}
+
+\begin{verbatim}
+## R version 4.5.3 (2026-03-11)
+## Platform: aarch64-apple-darwin20
+## Running under: macOS 27.2.1
+## 
+## Matrix products: default
+## BLAS:   /Library/Frameworks/R.framework/Versions/4.5-arm64/Resources/lib/libRblas.0.dylib 
+## LAPACK: /Library/Frameworks/R.framework/Versions/4.5-arm64/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.1
+## 
+## locale:
+## [1] en_US.UTF-8/en_US.UTF-8/en_US.UTF-8/C/en_US.UTF-8/en_US.UTF-8
+## 
+## time zone: Europe/Vienna
+## tzcode source: internal
+## 
+## attached base packages:
+## [1] stats     graphics  grDevices utils     datasets  methods   base     
+## 
+## loaded via a namespace (and not attached):
+##  [1] compiler_4.5.3    fastmap_1.2.0     cli_3.6.6         tools_4.5.3      
+##  [5] htmltools_0.5.9   otel_0.2.0        rstudioapi_0.19.0 yaml_2.3.12      
+##  [9] rmarkdown_2.32    knitr_1.52        xfun_0.62         digest_0.6.39    
+## [13] rlang_1.3.0       evaluate_1.0.5
+\end{verbatim}
+
+\end{document}
