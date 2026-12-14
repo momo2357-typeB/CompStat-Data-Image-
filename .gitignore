@@ -69,3 +69,6 @@ rsconnect/
 *~
 *.bak
 *.swp
+*.log
+report/*.tex
+
